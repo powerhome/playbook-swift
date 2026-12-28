@@ -1,7 +1,7 @@
 #!/usr/bin/env groovy
 
 success = true
-defaultNode = 'xcode-26'
+defaultNode = 'xcode-27'
 sshKey = 'powerci-github-ssh-key'
 
 prTitle = null
@@ -181,7 +181,11 @@ def getReleaseNotes() {
   if (!runwayBacklogItemId) {
     runwayBacklogItemId = 'PBIOS-000'
   }
-  releaseNotes = (releaseNotes ?: '').replaceAll(/\"/, /\\\"/)
+  releaseNotes = (releaseNotes ?: '').trim()
+
+  // Free text: hand it to fastlane in a file, never interpolate it into a sh step.
+  writeFile(file: '.release_notes', text: releaseNotes, encoding: 'UTF-8')
+
   echo "Release Notes: ${releaseNotes}"
   echo "Runway Backlog Item ID: ${runwayBacklogItemId}"
   echo "Pull Request ID: ${pullRequestID}"
@@ -269,22 +273,20 @@ def skipUnlessReadyForTesting(String stageName) {
 def uploadiOS() {
   if (skipUnlessReadyForTesting(stg.uploadiOS)) return
 
-  def trimmedReleaseNotes = releaseNotes.trim().replaceAll(/\"/, /\\\"/)
   def version = sh(script: "xcodebuild -project 'PlaybookShowcase/PlaybookShowcase.xcodeproj' -target 'PlaybookShowcase-iOS' " +
     "-showBuildSettings | grep MARKETING_VERSION | sed 's/.*= //'", returnStdout: true).trim()
 
-  fastlane("upload_ios suffix:${buildSuffix()} type:${buildType()} release_notes:\"${trimmedReleaseNotes}\" " +
+  fastlane("upload_ios suffix:${buildSuffix()} type:${buildType()} " +
     "build_number:${buildNum} version:${version} pr_number:\"${pullRequestID}\"")
 }
 
 def uploadmacOS() {
   if (skipUnlessReadyForTesting(stg.uploadmacOS)) return
 
-  def trimmedReleaseNotes = releaseNotes.trim().replaceAll(/\"/, /\\\"/)
   def version = sh(script: "xcodebuild -project 'PlaybookShowcase/PlaybookShowcase.xcodeproj' -target 'PlaybookShowcase-macOS' " +
     "-showBuildSettings | grep MARKETING_VERSION | sed 's/.*= //'", returnStdout: true).trim()
 
-  fastlane("upload_macos suffix:${buildSuffix()} type:${buildType()} release_notes:\"${trimmedReleaseNotes}\" " +
+  fastlane("upload_macos suffix:${buildSuffix()} type:${buildType()} " +
     "build_number:${buildNum} version:${version} pr_number:\"${pullRequestID}\"")
 }
 
