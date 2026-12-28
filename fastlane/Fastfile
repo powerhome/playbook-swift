@@ -145,7 +145,7 @@ lane :distribute_to_mdm do |opts|
 
   # New properties
   pr_link = "https://github.com/powerhome/playbook-swift/pull/#{opts[:pr_number]}"
-  pr_name = opts[:release_notes]
+  pr_name = release_notes
   pr_number = opts[:pr_number]
   version_number = opts[:version]
 
@@ -153,31 +153,38 @@ lane :distribute_to_mdm do |opts|
   if platform == "macos"
     file_path = "../#{target_macos(opts[:suffix])}.app.zip"
   end
-  output_file = "../upload-build-to-nitro-details.json"
 
-  # Copying to MDM S3
-  curl = <<-SHELL
-    curl -f -sS #{upload_address} \
-      -F platform="#{platform}" \
-      -F app_id="#{app_id}" \
-      -F build_number="#{build_number}" \
-      -F pr_link="#{pr_link}" \
-      -F pr_name="#{pr_name}" \
-      -F pr_number="#{pr_number}" \
-      -F version_number="#{version_number}" \
-      -F file="@#{file_path}" \
-      -H "Authorization: \${NITRO_MDM_API_KEY}" \
-      -o "#{output_file}"
-    if [[ $? -ne 0 ]] || grep -q errors "#{output_file}"; then
-      echo "---------------------------------"
-      echo ">>> There has been an error uploading the artifact to Nitro."
-      cat "#{output_file}"
-      exit 1
-    fi
-    jq . "#{output_file}"
-  SHELL
+  # Copying to MDM S3. No shell or curl here: pr_name is free text and must be sent literally.
+  uri = URI(upload_address)
+  response = File.open(file_path, 'rb') do |build|
+    request = Net::HTTP::Post.new(uri)
+    request['Authorization'] = ENV["NITRO_MDM_API_KEY"]
+    request.set_form(
+      [
+        ['platform', platform],
+        ['app_id', app_id],
+        ['build_number', build_number.to_s],
+        ['pr_link', pr_link],
+        ['pr_name', pr_name],
+        ['pr_number', pr_number.to_s],
+        ['version_number', version_number.to_s],
+        ['file', build, { filename: File.basename(file_path), content_type: 'application/octet-stream' }]
+      ],
+      'multipart/form-data'
+    )
 
-  sh "#{curl}"
+    Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', read_timeout: 600, write_timeout: 600) do |http|
+      http.request(request)
+    end
+  end
+
+  body = response.body.to_s
+  UI.message("MDM response code: #{response.code}")
+  if response.code.to_i >= 400 || body.include?('errors')
+    UI.error(body)
+    UI.user_error!("There has been an error uploading the artifact to Nitro: #{response.code} - #{response.message}")
+  end
+  UI.message(JSON.pretty_generate(JSON.parse(body))) unless body.empty?
 end
 
 desc "Create Runway comment"
@@ -189,11 +196,10 @@ lane :create_runway_comment do |opts|
   github_pull_request_id = opts[:github_pull_request_id]
   type = opts[:type]
   build_number = opts[:build_number]
-  release_notes = "#{opts[:release_notes]}"
 
   app_id = "com.powerhrg.PlaybookShowcase.dev"
   if type == 'production'
-    app_name = "com.powerhrg.PlaybookShowcase"
+    app_id = "com.powerhrg.PlaybookShowcase"
   end
 
   merged_comment = ''
@@ -228,6 +234,14 @@ lane :create_runway_comment do |opts|
     UI.error("Error: #{response.code} - #{response.message}")
     UI.error("Response Body: #{response.body}") unless response.body.to_s.empty?
   end
+end
+
+# PR title or commit subject, written by getReleaseNotes() in the Jenkinsfile.
+# Free text: never interpolate it into a shell command.
+def release_notes
+  path = File.expand_path('../.release_notes', __dir__)
+  UI.user_error!("Missing #{path}. Jenkins creates it in getReleaseNotes(); for local runs, create it with the PR title.") unless File.file?(path)
+  File.read(path, encoding: 'UTF-8')
 end
 
 def keep_trying(ignore=[], interval=300, retry_counter=0, &block)
