@@ -1,7 +1,7 @@
 #!/usr/bin/env groovy
 
 success = true
-defaultNode = 'xcode-26'
+defaultNode = 'xcode-27'
 sshKey = 'powerci-github-ssh-key'
 
 prTitle = null
