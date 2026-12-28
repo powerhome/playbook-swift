@@ -13,7 +13,8 @@
 # Uncomment the line if you want fastlane to automatically update itself
 # update_fastlane
 
-require 'httparty'
+require 'json'
+require 'net/http'
 
 default_platform(:ios)
 
@@ -215,13 +216,18 @@ lane :create_runway_comment do |opts|
     comment: comment
   }.to_json
 
-  response = HTTParty.post(
-    'https://runway.powerhrg.com/webhooks/backlog_item_comment/' + runway_api_token,
-    body: payload,
-    headers: { 'Content-Type' => 'application/json' }
+  response = Net::HTTP.post(
+    URI("https://runway.powerhrg.com/webhooks/backlog_item_comment/#{runway_api_token}"),
+    payload,
+    'Content-Type' => 'application/json'
   )
 
   UI.message("Runway response code: #{response.code}")
+
+  if response.code.to_i >= 400
+    UI.error("Error: #{response.code} - #{response.message}")
+    UI.error("Response Body: #{response.body}") unless response.body.to_s.empty?
+  end
 end
 
 def keep_trying(ignore=[], interval=300, retry_counter=0, &block)
